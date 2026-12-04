@@ -24,7 +24,7 @@ The time is always on screen. A 16-pixel sidebar next to it takes turns showing 
 - **Black ice warning:** shown only when frost meets rain, snow, a wet road or hoar frost.
 - **Special days:** public holidays (NL/BE) with their own icons, and birthdays with fireworks and the name.
 
-![Sidebar tiles](https://tweakers.net/i/DrAiba9GdhMfsvWGHeE2cEfI6U0=/fit-in/4000x4000/filters:no_upscale():gifsicle():strip_exif()/f/image/C7VslprpAHqqXl38AmvQhVhc.gif?f=user_large)
+![Sidebar tiles](https://tweakers.net/i/wAhONhEZQS41yECT89M2M9pzZes=/fit-in/4000x4000/filters:no_upscale():gifsicle():strip_exif()/f/image/6aYIKO3dQwYjyK8QqcQ56edM.gif?f=user_large)
 
 **Extras:**
 - An hourly chime, with built-in tunes or your own sound per hour.
