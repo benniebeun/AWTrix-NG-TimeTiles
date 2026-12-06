@@ -38,7 +38,9 @@ Special days: public holidays (NL/BE) with their own icons, and birthdays with f
 Knob and buttons (only while TimeTiles is on screen)
 
 Timer: turn the knob to set it (5 s to 3 h), press to start, press again to pause or resume, long press to cancel. A draining bar shows the time left. At zero a little alarm clock rings with your sound (ALARM, BEEP, DINGDONG and others, or a saved sound file).
+
 Stopwatch: long press while nothing runs. It counts in from 5, then runs; press to pause, long press to stop.
+
 Buttons: left picks the next clock face, right the next calendar style (saved; can be switched off).
 
 ## Installation
