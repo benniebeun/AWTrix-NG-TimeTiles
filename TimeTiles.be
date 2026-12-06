@@ -1,7 +1,7 @@
 # @name    TimeTiles
-# @desc    Time always on screen in 16 clock faces, from flip clock to Pong; a sidebar where the calendar, animated weather, temperature, rain, sunrise/sunset, black ice warnings, holidays and birthdays take turns (52x16, Ulanzi TC002)
+# @desc    Time always on screen in 16 clock faces, from flip clock to Pong; a sidebar where the calendar, animated weather, temperature, rain, sunrise/sunset, black ice and low battery warnings, holidays and birthdays take turns (52x16, Ulanzi TC002)
 # @author  benniebeun / Claude
-# @version 1.0
+# @version 1.1
 # @display 52x16
 # @config  lat   number "Latitude"             default=52.51 min=-90 max=90 step=0.0001 group="Location & language"
 # @config  lon   number "Longitude"            default=6.09 min=-180 max=180 step=0.0001 group="Location & language"
@@ -21,9 +21,13 @@
 # @config  cal   bool   "Calendar"             default=true group="Sidebar"
 # @config  sym   bool   "Weather symbol"       default=true group="Sidebar"
 # @config  rain  select "Rain next 2 hours"    default=When-rain options=Always,When-rain,Off help="Rain per quarter hour as bars, with the time it starts or stops." group="Sidebar"
+# @config  rprio bool   "Rain first"           default=true help="When rain starts within 30 minutes, the rain tile comes first and stays twice as long." group="Sidebar"
 # @config  tmp   bool   "Temperature"          default=true group="Sidebar"
 # @config  sunp  bool   "Sunrise & sunset"     default=true help="A rising or setting sun with the time of the next sunrise or sunset." group="Sidebar"
 # @config  ice   bool   "Black ice warning"    default=true help="Only when frost meets rain, snow, a wet road or hoar frost within 2 hours." group="Sidebar"
+# @config  bat   bool   "Low battery warning"  default=true help="A battery tile in the sidebar and a dot in the clock's corner when the battery runs low." group="Battery"
+# @config  batl  number "Warn below"           default=20 min=5 max=50 unit=% group="Battery"
+# @config  bats  bool   "Low battery sound"    default=true help="A short beep with LOW BAT once when the battery drops below the level." group="Battery"
 # @config  cstyl select "Calendar style"       default=Sheet options=Sheet,Rings,Pad,Minimal,Seasonal help="Sheet, binder Rings, a Pad (stack), Minimal (no frame) or Seasonal (colour, snow, leaves)." group="Calendar"
 # @config  cday  bool   "Weekday in calendar"  default=true help="Day name in the calendar header, with a slightly smaller day number below it." group="Calendar"
 # @config  canim bool   "Calendar animation"   default=true help="Tears the sheet off when the clock appears and at midnight." group="Calendar"
@@ -64,6 +68,11 @@
 # @config  bdays text   "Birthdays"            default="" maxlen=600 help="DD-MM Name, comma separated: 14-03 Anna, 02-07 Piet. Fireworks, then the name scrolls by." group="Special days"
 # @config  nyfw  bool   "Fireworks on New Year" default=true help="Fireworks over the calendar on 1 January." group="Special days"
 # @config  dur   number "Display time"         default=15 min=3 max=600 unit=s help="How long the app stays in the rotation." group="App"
+# @config  btns  bool   "Buttons pick face & calendar" default=true help="Left: next clock face, right: next calendar style. Off: left/right switch apps as usual." group="App"
+# @config  tmr   bool   "Timer (knob)"         default=true help="Turn the knob to set a timer, press it to start. Press again to pause or resume, long press to cancel. Long press while nothing runs: a stopwatch (press: pause, long press: stop). The select button also confirms." group="Timer"
+# @config  tsnd  text   "Timer sound"          default="ALARM" maxlen=24 help="ALARM, HAPPY, DINGDONG, CUCKOO, WESTMINSTER, BEEP or the name of a saved sound." group="Timer"
+# @config  tlen  select "Alarm length"         default=1-min options=10-s,30-s,1-min,2-min,5-min,Until-stopped help="How long the alarm clock rings: the sound repeats every 4 seconds until you press the knob or a button, at most this long." group="Timer"
+# @config  tkeep bool   "Keep timer on screen" default=true help="While the timer runs, the app stays on screen. Off: the rotation goes on and the alarm still sounds." group="Timer"
 # @config  demo  bool   "Demo mode"            default=false help="Runs through every part, clock face, calendar style and animation quickly. For testing." group="App"
 #
 # Weather data from Open-Meteo (open-meteo.com). All weather symbols are drawn in code: soft discs,
@@ -97,6 +106,14 @@ class TimeTiles
   var tst, tpend, dstr, fold, fpre, fat            # tear-off start (ms) and pending flag; date text; flip clock digits
   var d7, sg, flk, rsp, rbw                         # fixed tables (see init)
   var pq, pin, pg                                   # morph/particle plans per digit, intro shown, pong state
+  var rprio                                        # rain first when it is about to rain
+  var faces, cstyles, btns, lbl                    # all faces, all calendar styles, buttons on, label [text, shown at]
+  var tmr, tsnd, trep, tkeep, tm, tdur, tend, trem, tact, tbeg, tlr, tpz, tpr   # timer: settings; mode (0 off,
+                                                   # 1 setting, 2 running, 3 ringing, 4 paused, 5 stopwatch, 6 stopwatch
+                                                   # paused), length (s), end (stopwatch: start), left (stopwatch: time)
+                                                   # when paused, last input, ringing since, last sound, rotation paused,
+                                                   # idle press (a long press may follow)
+  var bat, batl, bats, batv, batw                  # battery: warning on, level, sound; reading (nil: none), warned
   var nl, icew, ice, hol, hd, ico                  # Dutch texts; black ice: setting, level (0 none, 1 risk, 2 icy);
                                                    # holidays: country, today's [name, icon], the icons
 
@@ -135,11 +152,7 @@ class TimeTiles
     self.chdr = store.get("chdr", 0x2B00FF)
     self.cbod = store.get("cbod", 0xFFFFFF)
     self.face = store.get("face", "Standard")
-    if self.face == "Calendar-sheet" || self.face == "Ring-calendar"   # settings from before the split
-      self.face = "Standard"
-    end
-    if self.face == "Split-flap" self.face = "Flip-clock" end   # old name
-    self.cstyle = store.get("cstyl", store.get("face", "") == "Ring-calendar" ? "Rings" : "Sheet")
+    self.cstyle = store.get("cstyl", "Sheet")
     self.secs = store.get("secs", false)
     self.canim = store.get("canim", true)
     self.date = store.get("date", false)
@@ -270,7 +283,29 @@ class TimeTiles
       end
     end
     self.fws = nil
+    self.faces = ["Standard", "Flip-clock", "Big-clock", "Rolling", "Word-clock", "Analog", "Morph", "Particles", "Pong",
+                  "Breakout", "Snake", "Runner", "Space-Defender", "Pixel-Rain", "Blocks", "Binary"]
+    self.cstyles = ["Sheet", "Rings", "Pad", "Minimal", "Seasonal"]
+    self.btns = store.get("btns", true)
+    self.rprio = store.get("rprio", true)
+    self.lbl = nil
     self.icew = store.get("ice", true)
+    self.bat = store.get("bat", true)
+    self.batl = int(store.get("batl", 20))
+    self.bats = store.get("bats", true)
+    self.batv = nil
+    self.batw = false
+    self.tmr = store.get("tmr", true)
+    self.tsnd = string.toupper(str(store.get("tsnd", "ALARM")))
+    var TL = {"10-s": 10, "30-s": 30, "1-min": 60, "2-min": 120, "5-min": 300, "Until-stopped": 86400}
+    self.trep = TL.find(str(store.get("tlen", "1-min")), 60)
+    self.tkeep = store.get("tkeep", true)
+    if self.tm == nil                             # a running timer survives saving the settings
+      self.tm = 0
+      self.tdur = int(store.get("tlast", 300))
+      self.tpz = false
+      self.tact = 0
+    end
     self.ice = 0
     self.hol = store.get("hol", "Netherlands")
     self.hd = nil
@@ -290,7 +325,6 @@ class TimeTiles
     self.rbw = [0xFF4848, 0xFF9030, 0xFFE040, 0x50E070, 0x48A8FF]
     self.bdays = []                               # [day, month, name] lists
     var E = string.split(str(store.get("bdays", "")), ",")
-    for i : 1 .. 20 E.push(str(store.get("bd" + str(i), ""))) end   # the separate fields of older versions
     for v : E
       var d = 0
       var m = 0
@@ -331,7 +365,8 @@ class TimeTiles
     if store.get("tmp", true) self.ph.push(2) end
     if store.get("sunp", true) self.ph.push(3) end
     var X = []                                    # only shown on the day or when needed:
-    if self.icew X.push(6) end                    # black ice, holiday, birthday name
+    if self.icew X.push(6) end                    # black ice, low battery, holiday, birthday name
+    if self.bat X.push(8) end
     if self.hol != "Off" X.push(7) end
     X.push(4)
     var P = []
@@ -345,7 +380,8 @@ class TimeTiles
     self.dtk = 0
     if self.demo                                  # every part, quickly, with made-up data where needed
       self.slot = 3500
-      self.ph = [0, 6, 7, 4, 1, 5, 2, 3]
+      self.ph = [0, 6, 8, 7, 4, 1, 5, 2, 3]
+      self.batv = 12
       self.ice = 2
       if self.wk < 0 self.wk = 0 end
       if self.traw == nil self.traw = 12.0 end
@@ -825,7 +861,7 @@ class TimeTiles
             "6": ["###", "#..", "###", "#.#", "###"], "7": ["###", "..#", "..#", "..#", "..#"],
             "8": ["###", "#.#", "###", "#.#", "###"], "9": ["###", "#.#", "###", "..#", "###"],
             "&": [".#.", "#.#", ".#.", "#.#", ".##"], "-": ["...", "...", "###", "...", "..."],
-            ".": [".", ".", ".", ".", "#"], "'": ["#", "#", ".", ".", "."], "!": ["#", "#", "#", ".", "#"],
+            "%": ["#.#", "..#", ".#.", "#..", "#.#"], ".": [".", ".", ".", ".", "#"], "'": ["#", "#", ".", ".", "."], "!": ["#", "#", "#", ".", "#"],
             ":": [".", "#", ".", "#", "."], " ": ["..", "..", "..", "..", ".."]}
   end
 
@@ -1113,6 +1149,8 @@ class TimeTiles
   end
 
   def loop()
+    self.ttick(now_ms())
+    if self.tpz rotation.pause() end              # any button clears a pause: keep holding
     if hour() < 0 return end
     var h = hour()
     if self.lasth >= 0 && h != self.lasth self.ring(h, false) end   # hour() just ticked over: :00
@@ -1122,6 +1160,15 @@ class TimeTiles
       if self.chtst < 0 self.ring(h, true) end
     end
     var mi = hour() * 60 + minute()
+    if mi != self.dmin && !self.demo              # battery once a minute
+      self.batv = sensor.battery()                # nil when the clock has no battery
+      if self.batlow()
+        if !self.batw && self.bats notify({"text": "LOW BAT", "sound": {"rtttl": "lowbat:d=8,o=5,b=160:e6,c6,8p,e6,c6"}}) end
+        self.batw = true
+      elif self.batv != nil && self.batv >= self.batl + 5
+        self.batw = false                         # charged again: warn again next time
+      end
+    end
     if mi != self.dmin
       self.dmin = mi
       self.dcalc()
@@ -1159,10 +1206,63 @@ class TimeTiles
       self.tst = now + 400
     end
     self.fws = self.ph[0] == 0 && self.special() ? now + (self.tst != nil ? 2000 : 300) : nil
+    var j = self.ph.find(5)
+    if j != nil && self.rainsoon()                # rain on its way: start with the rain tile
+      self.pi = j
+      self.tst = nil
+      self.fws = nil
+    end
   end
 
+  # Select: straight on to the next part. Left: next clock face, right: next calendar style (both saved);
+  # the new name shows in the sidebar for a moment
   def on_button(btn)
-    if btn == "select" self.ps = now_ms() - self.slot end   # straight on to the next part
+    var now = now_ms()
+    if self.tm == 3                               # ringing: any button silences it
+      self.tstop()
+      return true
+    end
+    if btn == "select" && self.tm > 0 return self.on_knob("press") end   # select confirms like the knob
+    if btn == "select"
+      self.ps = now - self.slot
+      return false
+    end
+    if !self.btns return false end                # left/right switch apps as usual
+    if btn == "left"
+      var i = self.faces.find(self.face)
+      self.face = self.faces[i == nil ? 0 : (i + 1) % size(self.faces)]
+      store.set("face", self.face)
+      self.fresh(now)
+      self.lbl = [self.face, now]
+      return true
+    elif btn == "right"
+      var i = self.cstyles.find(self.cstyle)
+      self.cstyle = self.cstyles[i == nil ? 0 : (i + 1) % size(self.cstyles)]
+      store.set("cstyl", self.cstyle)
+      self.pa = nil
+      self.pb = nil
+      self.pk = nil
+      var j = self.ph.find(0)                     # show the calendar right away
+      if j != nil && j != self.pi
+        self.pp = self.pi
+        self.tp = self.ps
+        self.pi = j
+      end
+      self.ps = now
+      self.lbl = [self.cstyle, now]
+      return true
+    end
+    return false
+  end
+
+  # A new clock face: forget the old one's digits and game, start with its intro
+  def fresh(now)
+    self.fold = [-3, -3, -3, -3]
+    self.pq = [nil, nil, nil, nil]
+    self.pg = nil
+    self.wkey = nil
+    self.rshow = now
+    self.layout()
   end
 
   # Can part k be shown right now?
@@ -1172,6 +1272,7 @@ class TimeTiles
     if k == 4 return self.bname() != "" end
     if k == 6 return self.ice > 0 && self.age < 3 * 3600 end
     if k == 7 return self.hd != nil end
+    if k == 8 return self.batlow() end
     if k == 5
       var R = self.rview()
       if R == nil return false end
@@ -1608,6 +1709,14 @@ class TimeTiles
     return [self.rq[i0 .. i1], self.rt[i0 .. i1]]
   end
 
+  # Rain now or within 30 minutes (and the setting on)?
+  def rainsoon()
+    if !self.rprio return false end
+    var R = self.rview()
+    if R == nil return false end
+    return R[0][0] > 0 || R[0][1] > 0 || (size(R[0]) > 2 && R[0][2] > 0)
+  end
+
   # Rain in the next 2 hours: a bar per quarter hour (2 px wide, the first is now), growing in one after
   # another; below, the time the rain starts (blue) or stops (yellow), or else the total in mm
   def rainv(oy, t)
@@ -1659,16 +1768,12 @@ class TimeTiles
     var now = now_ms()
     if wrap
       self.dcyc += 1
-      var F = ["Standard", "Flip-clock", "Big-clock", "Rolling", "Word-clock", "Analog", "Morph", "Particles", "Pong", "Breakout", "Snake", "Runner", "Space-Defender", "Pixel-Rain", "Blocks", "Binary"]
-      var S = ["Sheet", "Rings", "Pad", "Minimal", "Seasonal"]
+      var F = self.faces
+      var S = self.cstyles
       self.face = F[self.dcyc % size(F)]
       self.cstyle = S[self.dcyc % 5]
-      self.fold = [-3, -3, -3, -3]
-      self.pq = [nil, nil, nil, nil]
-      self.pg = nil
-      self.rshow = now
+      self.fresh(now)
       self.chat = now
-      self.layout()
     end
     if k == 0 && self.dom > 0
       self.pdom = self.dom > 1 ? self.dom - 1 : 28
@@ -1713,6 +1818,293 @@ class TimeTiles
     var s = self.nl ? "GLAD" : "ICE"
     var c = self.ice >= 2 ? self.dim(0xFF3030, 0.55 + 0.45 * (0.5 + 0.5 * math.cos(tw * 6.283))) : 0xFFA020
     self.say(s, (16 - self.w3(s)) / 2, 10 + oy, c, -99, 99)
+  end
+
+  # ---------- low battery ----------
+  def batlow()
+    return self.bat && self.batv != nil && self.batv < self.batl
+  end
+
+  # A battery that drains: the outline, a level bar that blinks when very low, the percentage below
+  def batv2(oy, t)
+    var v = self.batv
+    var tw = now_ms() / 1000.0
+    var c = v < 10 ? 0xFF2828 : 0xFF8C00
+    var o = 0xC8C8C8
+    self.box(1, 1 + oy, 12, 1, o)                 # outline 12x7 with a knob on the right
+    self.box(1, 7 + oy, 12, 1, o)
+    self.box(1, 2 + oy, 1, 5, o)
+    self.box(12, 2 + oy, 1, 5, o)
+    self.box(13, 3 + oy, 2, 3, o)
+    var w = int(v * 10 / 100.0 + 0.99)            # level: up to 10 px, at least one
+    if w < 1 w = 1 end
+    var f = clamp(t / 0.5, 0, 1)                  # the level drains in from full
+    var ws = int(10 - (10 - w) * f + 0.5)
+    if v >= 10 || (int(tw * 2.5) % 2 == 0)
+      self.box(2, 2 + oy, ws, 5, ws > w ? self.blend(c, 0x40D060, (ws - w) / 10.0) : c)
+    end
+    var s = str(v) + "%"
+    self.say(s, (16 - self.w3(s)) / 2, 10 + oy, c, -99, 99)
+  end
+
+  # ---------- timer ----------
+  # Next length when turning: 5 s steps up to a minute, 10 s up to 2 minutes, 30 s up to 5 minutes, 1 minute up to
+  # an hour, then 5 minutes; 5 s to 3 h
+  def tstep(d, dir)
+    var e = d + (dir < 0 ? -1 : 0)
+    var st = e < 60 ? 5 : (e < 120 ? 10 : (e < 300 ? 30 : (e < 3600 ? 60 : 300)))
+    d = (d / st) * st + (dir > 0 || d % st == 0 ? dir * st : 0)   # land on the step grid
+    return clamp(d, 5, 10800)
+  end
+
+  # Keep the app on screen (or let the rotation go on again)
+  def thold(on)
+    if on == self.tpz return end
+    self.tpz = on
+    if on rotation.pause() else rotation.resume() end
+  end
+
+  def tstop()
+    self.tpr = nil
+    self.tact = now_ms()
+    self.tm = 0
+    self.tbeg = nil
+    self.thold(false)
+  end
+
+  # Knob: turn to set (from off: the last length), press to start, pause, resume or silence; long press cancels.
+  # Running or paused, a turn adds or takes off a step.
+  def on_knob(ev)
+    if !self.tmr return false end
+    var now = now_ms()
+    if ev == "release"                            # the end of a press the timer took
+      var took = self.tm > 0 || now - self.tact < 1500 || self.tpr != nil
+      self.tpr = nil
+      return took
+    end
+    var press = ev == "press" || ev == "select"
+    var lng = ev == "long"                        # comes 500 ms after "press", which already acted
+    if self.tm == 3 && (press || lng || ev == "left" || ev == "right")
+      self.tstop()
+      return true
+    end
+    if self.tm >= 5 && (ev == "left" || ev == "right") return true end   # the stopwatch ignores turns
+    if ev == "left" || ev == "right"
+      var dir = ev == "right" ? 1 : -1
+      if self.tm == 1
+        self.tdur = self.tstep(self.tdur, dir)
+      elif self.tm == 0
+        self.tm = 1                               # the first turn opens the timer with the last length
+      else
+        var left = (self.tm == 4 ? self.trem : self.tend - now) / 1000
+        var nl = self.tstep(left < 5 ? 5 : left, dir) - left
+        if left + nl < 5 nl = 5 - left end
+        if self.tm == 4 self.trem += nl * 1000 else self.tend += nl * 1000 end
+        self.tdur = self.tdur + nl > 5 ? self.tdur + nl : 5
+      end
+      self.tact = now
+      self.thold(true)
+      return true
+    end
+    if press
+      if self.tm == 1                             # start
+        store.set("tlast", self.tdur)
+        self.tend = now + self.tdur * 1000
+        self.tm = 2
+        self.thold(self.tkeep)
+      elif self.tm == 2                           # pause
+        self.trem = self.tend - now
+        self.tm = 4
+        self.thold(true)
+      elif self.tm == 4                           # resume
+        self.tend = now + self.trem
+        self.tm = 2
+        self.thold(self.tkeep)
+      elif self.tm == 5                           # stopwatch: pause
+        self.trem = now - self.tend
+        self.tm = 6
+        self.thold(true)
+      elif self.tm == 6                           # stopwatch: on again
+        self.tend = now - self.trem
+        self.tm = 5
+        self.thold(self.tkeep)
+      else
+        self.tpr = now                            # nothing runs: wait and see whether it becomes a long press
+      end
+      self.tact = now
+      return true
+    end
+    if lng && self.tm == 0 && self.tpr != nil && now - self.tpr < 1500   # long press while idle: stopwatch
+      self.tpr = nil
+      self.tend = now + 5000                      # counts down 5, 4, 3, 2, 1 first
+      self.tlr = 6
+      self.tm = 5
+      self.tact = now
+      self.thold(self.tkeep)
+      return true
+    end
+    if lng && self.tm > 0
+      self.tstop()
+      return true
+    end
+    if lng return now - self.tact < 1500 end      # the long half of a press that just stopped the timer
+    return false
+  end
+
+  # Called from loop and draw: setting times out after 10 s, the end starts the alarm, the alarm repeats;
+  # the stopwatch's count-in beeps every second and higher at the start
+  def ttick(now)
+    if self.tm == 5 && self.tlr != nil && self.tlr > 0
+      var n = now < self.tend ? (self.tend - now + 999) / 1000 : 0
+      if n < self.tlr
+        self.tlr = n
+        sound.play({"rtttl": n > 0 ? "cnt:d=16,o=6,b=200:c" : "go:d=8,o=7,b=200:c"})
+      end
+    end
+    if self.tm == 1 && now - self.tact > 10000 self.tstop() end
+    if self.tm == 2 && now >= self.tend
+      self.tm = 3
+      self.tbeg = now
+      self.tlr = nil
+      self.thold(self.tkeep)
+    end
+    if self.tm == 3
+      if now - self.tbeg > self.trep * 1000 + 3000
+        self.tstop()
+      elif self.tlr == nil || (now - self.tlr >= 4000 && now - self.tbeg < self.trep * 1000)
+        self.play(self.tsnd, hour() < 0 ? 12 : hour(), self.tlr == nil && !self.tkeep ? "TIMER" : nil)
+        self.tlr = now
+      end
+    end
+  end
+
+  # Time left as text that fits 16 columns: 9:59, 59:59, 1H40
+  def ttext(sec)
+    if sec >= 6000
+      var m = (sec + 59) / 60
+      return str(m / 60) + "H" + self.two(m % 60)
+    end
+    return str(sec / 60) + ":" + self.two(sec % 60)
+  end
+
+  # Draws ttext centred at row y; a too wide mm:ss drops the colon and dims the seconds
+  def tsay(s, y, c)
+    var w = self.w3(s)
+    if w <= 16 || size(s) != 5
+      self.say(s, (16 - w) / 2, y, c, -99, 99)
+      return
+    end
+    var x = self.say(s[0 .. 1], 0, y, c, -99, 99)   # no room for a colon: a wider gap, the seconds dimmed
+    self.say(s[3 .. 4], x + 1, y, self.dim(c, 0.55), -99, 99)
+  end
+
+  # A ringing alarm clock: red rim, white face with hands, two bells and a hammer that hits them in turn;
+  # the whole clock rattles and little sound marks flash beside it. Rests 1 s out of every 4, like the sound.
+  def alarmclock(ms)
+    var rest = (ms % 4000) >= 3000
+    var k = (ms / 70) % 2
+    var dx = rest ? 0 : (k == 0 ? -1 : 1)
+    var dy = rest ? 0 : (ms / 140) % 2
+    for y : 4 .. 13                               # rim and face
+      for x : 2 .. 13
+        var d = math.sqrt((x - 7.5) * (x - 7.5) + (y - 8.5) * (y - 8.5))
+        if d <= 5.4 self.box(x + dx, y - dy, 1, 1, d > 4.3 ? 0xE02020 : 0xF4F4F4) end
+      end
+    end
+    self.box(7 + dx, 6 - dy, 1, 3, 0x202020)      # hands: 12 and 3 o'clock
+    self.box(8 + dx, 8 - dy, 2, 1, 0x202020)
+    self.box(7 + dx, 8 - dy, 1, 1, 0xE02020)      # hub
+    for b : [2, 11]                               # bells
+      self.box(b + dx, 2 - dy, 3, 1, 0xFFC020)
+      self.box(b + 1 + dx, 1 - dy, 1, 1, 0xFFC020)
+      self.box(b + dx, 3 - dy, 3, 1, 0xC08010)
+    end
+    self.box(7 + dx, 2 - dy, 2, 1, 0x909090)      # hammer: stem, head hits left or right bell
+    self.box((rest ? 7 : (k == 0 ? 6 : 9)) + dx, 1 - dy, 1, 1, 0xD0D0D0)
+    self.box(4 + dx, 14 - dy, 1, 1, 0x909090)     # feet
+    self.box(3 + dx, 15 - dy, 1, 1, 0x909090)
+    self.box(11 + dx, 14 - dy, 1, 1, 0x909090)
+    self.box(12 + dx, 15 - dy, 1, 1, 0x909090)
+    if !rest && (ms / 210) % 2 == 0               # sound marks
+      self.box(0, 6, 1, 4, 0xFFD040)
+      self.box(15, 6, 1, 4, 0xFFD040)
+    end
+  end
+
+  # Stopwatch: a little watch whose hand goes round once a second, the time below (12.3 under a minute)
+  def swatch(now)
+    var ms = self.tm == 6 ? self.trem : now - self.tend
+    if ms >= 36000000 && self.tm == 5             # 10 hours: stop there
+      self.trem = 35999000
+      self.tm = 6
+    end
+    var run = self.tm == 5
+    if ms < 0                                     # count-in: a big digit that fades during its second
+      var n = (-ms + 999) / 1000
+      var f = (-ms % 1000) / 1000.0
+      var cd = run ? self.blend(0x203040, 0xFFFFFF, 0.25 + 0.75 * (f == 0 ? 1 : f)) : 0x707070
+      var R = self.d7[n]
+      for y : 0 .. 6
+        for x : 0 .. 4
+          if (R[y] >> (4 - x)) & 1 self.box(3 + x * 2, 1 + y * 2, 2, 2, cd) end
+        end
+      end
+      return
+    end
+    var c = run ? 0x40A0FF : 0x707070
+    self.box(7, 0, 2, 1, c)                       # crown
+    for y : 1 .. 8
+      for x : 4 .. 11
+        var d = math.sqrt((x - 7.5) * (x - 7.5) + (y - 4.5) * (y - 4.5))
+        if d <= 3.6 self.box(x, y, 1, 1, d > 2.7 ? c : 0x101828) end
+      end
+    end
+    var a = (ms % 1000) / 1000.0 * 6.28318
+    for r : [0.8, 1.6, 2.3]                       # the hand from the middle
+      self.box(int(7.5 + math.sin(a) * r), int(4.5 - math.cos(a) * r), 1, 1, run ? 0xFFFFFF : 0xA0A0A0)
+    end
+    var s = ms < 60000 ? str(ms / 1000) + "." + str((ms / 100) % 10) : self.ttext(ms / 1000)
+    var bl = (now / 500) % 2 == 0
+    self.tsay(s, 10, run ? 0xFFFFFF : (bl ? 0xC0C0C0 : 0x404040))
+  end
+
+  # The timer tile: SET with the length while setting; a bar that drains with the time left; flashing at zero
+  def timerv(now)
+    var bl = (now / 500) % 2 == 0
+    if self.tm == 1
+      self.say("SET", 3, 1, 0xFFD040, -99, 99)
+      var ar = (now / 300) % 2 == 0 ? 0x806820 : 0x403410
+      self.box(0, 3, 1, 1, ar)                    # little arrows: turn me
+      self.box(1, 2, 1, 3, ar)
+      self.box(14, 2, 1, 3, ar)
+      self.box(15, 3, 1, 1, ar)
+      self.tsay(self.ttext(self.tdur), 9, 0xFFFFFF)
+      return
+    end
+    if self.tm == 3
+      self.alarmclock(now - self.tbeg)
+      return
+    end
+    if self.tm >= 5
+      self.swatch(now)
+      return
+    end
+    var ms = self.tm == 4 ? self.trem : self.tend - now
+    if ms < 0 ms = 0 end
+    var sec = (ms + 999) / 1000
+    var f = clamp(ms / (self.tdur * 1000.0), 0, 1)
+    var c = f > 0.5 ? 0x40D060 : (f > 0.2 ? 0xFF9C20 : 0xFF3030)
+    if self.tm == 4 c = 0x808080 end
+    self.box(0, 1, 16, 1, 0x303030)               # frame of the bar
+    self.box(0, 6, 16, 1, 0x303030)
+    self.box(0, 2, 1, 4, 0x303030)
+    self.box(15, 2, 1, 4, 0x303030)
+    var w = f * 14
+    var wi = int(w)
+    if wi > 0 self.box(1, 2, wi, 4, c) end
+    if wi < 14 && w > wi self.box(1 + wi, 2, 1, 4, self.dim(c, w - wi)) end   # soft leading edge
+    var tc = self.tm == 4 ? (bl ? 0xC0C0C0 : 0x404040) : (sec <= 10 && !bl ? 0xFF3030 : 0xFFFFFF)
+    self.tsay(self.ttext(sec), 9, tc)
   end
 
   # ---------- public holidays ----------
@@ -1869,6 +2261,7 @@ class TimeTiles
     if name == "DINGDONG" return "dingdong:d=4,o=5,b=100:e6,2c6" end
     if name == "WESTMINSTER" return "westminster:d=4,o=5,b=120:e6,c6,d6,2g5,p,g5,d6,e6,2c6" end
     if name == "BEEP" return "beep:d=16,o=6,b=200:a,p,a" end
+    if name == "ALARM" || name == "WEKKER" return "alarm:d=16,o=6,b=180:c7,p,c7,p,c7,p,c7" end
     if name == "CUCKOO"
       var n = h % 12 == 0 ? 12 : h % 12
       var r = "cuckoo:d=8,o=6,b=140:"
@@ -1876,6 +2269,18 @@ class TimeTiles
       return r
     end
     return nil
+  end
+
+  # Plays a built-in tune or a saved sound file. Without txt only the sound: a notification always takes the whole
+  # screen (an empty one leaves it black), so that is used only with a text, when the app may not be in view.
+  def play(name, h, txt)
+    var r = self.tune(name, h)
+    var sd = r != nil ? {"rtttl": r} : {"file": name}
+    if txt != nil
+      notify({"text": txt, "sound": sd})
+    else
+      sound.play(sd)
+    end
   end
 
   # The full hour: light burst plus sound, within the set hours and not at night. test: always.
@@ -1889,8 +2294,7 @@ class TimeTiles
     self.chat = now_ms()
     var name = self.chper.find(h, self.chsnd)
     if name == "-" || name == "" return end
-    var r = self.tune(name, h)
-    notify({"sound": r != nil ? {"rtttl": r} : {"file": name}})
+    self.play(name, h, nil)
   end
 
   # Burst of light over the clock: two rings of sparks spreading out from the middle and fading
@@ -1961,6 +2365,7 @@ class TimeTiles
     elif k == 5 self.rainv(oy, t)
     elif k == 6 self.icev(oy, t)
     elif k == 7 self.holv(oy, t)
+    elif k == 8 self.batv2(oy, t)
     else self.sunv(oy, t) end
   end
 
@@ -3486,21 +3891,11 @@ class TimeTiles
     return self.nfrom < self.nto ? (h >= self.nfrom && h < self.nto) : (h >= self.nfrom || h < self.nto)
   end
 
-  def draw()
-    clear()
-    font("small")
-    var now = now_ms()
-    if self.isnight()                             # night: only the dimmed clock, in the middle
-      self.gx = self.face == "Flip-clock" ? -9 : (self.face == "Standard" ? -10 : -8)
-      self.gf = self.nbri
-      self.clock(now)
-      self.gx = 0
-      self.gf = 1.0
-      return
-    end
-    # Next part after slot seconds; parts without data yet are skipped
+  # The sidebar rotation: next part after slot seconds (parts without data yet are skipped), with the switch animation
+  def side(now)
     var n = size(self.ph)
-    if n > 1 && now - self.ps >= self.slot
+    var sl = self.ph[self.pi] == 5 && self.rainsoon() ? self.slot * 2 : self.slot   # rain on its way: twice as long
+    if n > 1 && now - self.ps >= sl
       var j = self.pi
       for i : 1 .. n
         var q = (self.pi + i) % n
@@ -3521,9 +3916,6 @@ class TimeTiles
       end
       self.ps = now
     end
-    self.ox = self.swap ? 36 : 0                  # the parts stay in their 16 columns: one empty
-    self.gx0 = self.ox                            # column always separates them from the clock
-    self.gx1 = self.ox + 15
     var A = self.pp >= 0 ? self.ph[self.pp] : -1
     var B = self.ph[self.pi]
     var tA = (now - self.tp) / 1000.0
@@ -3567,16 +3959,59 @@ class TimeTiles
     else
       self.part(B, 0, tB)
     end
+  end
+
+  # Where box and dot draw: 0 the whole screen, 1 the sidebar's 16 columns (one empty column always separates
+  # them from the clock), 2 the clock (its columns 17-51 move to 0-34 when it is on the left)
+  def area(k)
+    self.ox = k == 1 ? (self.swap ? 36 : 0) : (k == 2 && self.swap ? -17 : 0)
+    self.gx0 = k == 1 ? self.ox : 0
+    self.gx1 = k == 1 ? self.ox + 15 : 51
+  end
+
+  def draw()
+    clear()
+    font("small")
+    var now = now_ms()
+    self.ttick(now)
+    if self.isnight() && self.tm == 0             # night: only the dimmed clock, in the middle (not while a timer runs)
+      self.gx = self.face == "Flip-clock" ? -9 : (self.face == "Standard" ? -10 : -8)
+      self.gf = self.nbri
+      self.clock(now)
+      self.gx = 0
+      self.gf = 1.0
+      return
+    end
+    self.area(1)
+    if self.tm > 0 self.timerv(now) else self.side(now) end
     self.gx = 0
     self.gs = 1.0
     self.gf = 1.0
-    self.gx0 = 0
-    self.gx1 = 51
-    self.ox = self.swap ? -17 : 0                 # the clock's columns 17-51 move to 0-34
+    self.area(2)
     self.clock(now)
+    if self.batlow() && !self.isnight()           # a dot in the clock's outer top corner: orange, blinking red when very low
+      if self.batv >= 10 || (now / 500) % 2 == 0 self.dot(self.swap ? 17 : 51, 0, self.batv < 10 ? 0xFF2020 : 0xFF8C00) end
+    end
     self.ox = 0
     if self.age > 15 * 60 + 600 && !self.demo pixel(self.swap ? 0 : 17, 15, 0xFF0000) end   # weather data overdue
     if self.chat != nil self.burst(now) end
+    if self.lbl != nil                            # the name of the face or calendar style just picked
+      var u = (now - self.lbl[1]) / 1000.0
+      var s = ""
+      for ch : string.split(string.toupper(self.lbl[0]), "-") s += (s != "" ? " " : "") + ch end
+      var w = self.w3(s)
+      var dur = w > 15 ? (w + 17) / 20.0 : 1.4     # long names scroll through once, at reading speed
+      if u > dur
+        self.lbl = nil
+      else
+        self.area(1)
+        self.gf = w <= 15 && u > 1.1 ? (1.4 - u) / 0.3 : 1.0
+        self.box(0, 0, 16, 16, 0x000000)
+        self.say(s, w > 15 ? 16 - int(u * 20) : (17 - w) / 2, 5, 0xFFD040, -99, 99)
+        self.gf = 1.0
+        self.area(0)
+      end
+    end
   end
 end
 
