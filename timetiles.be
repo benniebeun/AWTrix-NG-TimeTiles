@@ -27,7 +27,7 @@
 # @config  ice   bool   "Black ice warning"    default=true help="Only when frost meets rain, snow, a wet road or hoar frost within 2 hours." group="Sidebar"
 # @config  bat   bool   "Low battery warning"  default=true help="A battery tile in the sidebar and a dot in the clock's corner when the battery runs low." group="Battery"
 # @config  batl  number "Warn below"           default=20 min=5 max=50 unit=% group="Battery"
-# @config  bats  bool   "Low battery sound"    default=true help="A short beep with LOW BAT once when the battery drops below the level." group="Battery"
+# @config  bats  bool   "Low battery sound"    default=true help="A short beep once when the battery drops below the level." group="Battery"
 # @config  cstyl select "Calendar style"       default=Sheet options=Sheet,Rings,Pad,Minimal,Seasonal help="Sheet, binder Rings, a Pad (stack), Minimal (no frame) or Seasonal (colour, snow, leaves)." group="Calendar"
 # @config  cday  bool   "Weekday in calendar"  default=true help="Day name in the calendar header, with a slightly smaller day number below it." group="Calendar"
 # @config  canim bool   "Calendar animation"   default=true help="Tears the sheet off when the clock appears and at midnight." group="Calendar"
@@ -1163,7 +1163,16 @@ class TimeTiles
     if mi != self.dmin && !self.demo              # battery once a minute
       self.batv = sensor.battery()                # nil when the clock has no battery
       if self.batlow()
-        if !self.batw && self.bats notify({"text": "LOW BAT", "sound": {"rtttl": "lowbat:d=8,o=5,b=160:e6,c6,8p,e6,c6"}}) end
+        if !self.batw                             # just dropped below: beep and show the battery tile now
+          if self.bats sound.play({"rtttl": "lowbat:d=8,o=5,b=160:e6,c6,8p,e6,c6"}) end
+          var j = self.ph.find(8)
+          if j != nil && j != self.pi && self.pp != nil
+            self.pp = self.pi
+            self.tp = self.ps
+            self.pi = j
+            self.ps = now_ms()
+          end
+        end
         self.batw = true
       elif self.batv != nil && self.batv >= self.batl + 5
         self.batw = false                         # charged again: warn again next time
