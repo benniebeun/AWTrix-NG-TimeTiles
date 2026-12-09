@@ -3068,9 +3068,12 @@ class TimeTiles
         ny = B[1]
       end
       for q : [hx, hy]                            # a hit on a digit being smashed breaks the brick
-        if q >= 0 && G[3][q / 16] == 1 && !G[4][q / 16][q % 16]
-          G[4][q / 16][q % 16] = true
-          self.spark(X[q / 16] + (q % 16 % 3) * 2, 1 + (q % 16 / 3) * 2, C[q % 16 / 3], now)
+        var di = q >= 0 ? q / 16 : 0              # plain locals: Berry clobbers q in G[4][q / 16][q % 16] = true
+        var bj = q >= 0 ? q % 16 : 0
+        if q >= 0 && G[3][di] == 1 && !G[4][di][bj]
+          var row = G[4][di]
+          row[bj] = true
+          self.spark(X[di] + (bj % 3) * 2, 1 + (bj / 3) * 2, C[bj / 3], now)
         end
       end
       if B[3] > 0 && ny >= 14.5 && B[1] < 14.5 && math.abs(nx - G[6]) <= 3.6
